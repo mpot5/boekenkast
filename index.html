@@ -77,8 +77,13 @@
   .vel.open { transform: none; }
   .vel h2 { font-family: Georgia, serif; font-size: 22px; margin: 0 0 12px; }
   .sluit { position: absolute; right: 12px; top: 10px; border: 0; background: none; font-size: 28px; color: var(--grijs); cursor: pointer; padding: 4px 10px; }
-  #lezer { width: 100%; border-radius: 14px; overflow: hidden; background: #000; min-height: 220px; }
-  #lezer video { border-radius: 14px; }
+  #lezer { position: relative; width: 100%; aspect-ratio: 4 / 3; border-radius: 14px; overflow: hidden; background: #000; }
+  #lezer video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #lezer .kader { position: absolute; left: 8%; right: 8%; top: 30%; bottom: 30%; border-radius: 10px;
+    box-shadow: 0 0 0 9999px rgba(0,0,0,.28); border: 3px solid rgba(255,255,255,.9); }
+  #lezer .lijn { position: absolute; left: 10%; right: 10%; top: 50%; height: 2px; background: #ff5a3c; box-shadow: 0 0 8px #ff5a3c; animation: scanlijn 1.6s ease-in-out infinite; }
+  #lezer .tip { position: absolute; left: 0; right: 0; bottom: 8px; text-align: center; color: #fff; font-size: 14px; text-shadow: 0 1px 3px #000; }
+  @keyframes scanlijn { 0%,100% { transform: translateY(-28px); } 50% { transform: translateY(28px); } }
   .melding { border-radius: 18px; padding: 20px 18px; margin: 34px 0 18px; display: flex; gap: 14px; align-items: center; color: #fff;
     box-shadow: 0 6px 18px rgba(40,30,20,.18); animation: pop .28s ease-out; }
   .melding .ico { flex: none; width: 54px; height: 54px; border-radius: 50%; background: rgba(255,255,255,.22);
@@ -175,7 +180,7 @@
 <div class="vel" id="vel"><button class="sluit" id="sluit" aria-label="Sluiten">×</button><div id="velInhoud"></div></div>
 <div class="toast" id="toast"></div>
 
-<script src="html5-qrcode.min.js"></script>
+<script src="barcode-ponyfill.js"></script>
 <script>
 // Adres van de koppeling met de Google Sheet (Apps Script)
 const API = 'https://script.google.com/macros/s/AKfycbwmxUlQ98OMwipUQHrDOFCUdjmGj-nvuNubcAHdZd1P6u0Fh2EBHTh-nsoDUB1z6IjEag/exec';
@@ -428,42 +433,65 @@ function sluitVel() { stopScanner(); $('vel').classList.remove('open'); $('velAc
 $('sluit').onclick = sluitVel; $('velAchter').onclick = sluitVel;
 
 // Scannen
-let scanner = null;
-async function stopScanner() {
-  if (scanner) { const s = scanner; scanner = null; try { await s.stop(); } catch (e) {} try { s.clear(); } catch (e) {} }
+let scan = null; // { stroom, timer }
+let detector = null;
+async function maakDetector() {
+  if (detector) return detector;
+  // Android/Chrome: ingebouwde lezer. iPhone: ZXing-C++ (wasm, staat in de app zelf)
+  if ('BarcodeDetector' in window) {
+    try { if ((await BarcodeDetector.getSupportedFormats()).includes('ean_13')) return (detector = new BarcodeDetector({ formats: ['ean_13'] })); } catch (e) {}
+  }
+  BarcodeDetectionAPI.prepareZXingModule({
+    overrides: { locateFile: (pad, prefix) => pad.endsWith('.wasm') ? new URL('zxing_reader.wasm', location.href).href : prefix + pad },
+    fireImmediately: true
+  });
+  return (detector = new BarcodeDetectionAPI.BarcodeDetector({ formats: ['ean_13'] }));
 }
-function openScanner() {
+async function stopScanner() {
+  if (!scan) return;
+  clearTimeout(scan.timer); scan.stop = true;
+  scan.stroom && scan.stroom.getTracks().forEach(t => t.stop());
+  scan = null;
+}
+async function openScanner() {
+  await stopScanner();
   openVel(`<h2>Scan de streepjescode</h2>
-    <div id="lezer"></div>
-    <p class="klein">Houd de streepjescode op de achterkant midden in het vak, op zo'n 15 tot 20 cm afstand. Houd de telefoon even stil, dan stelt de camera scherp.</p>
+    <div id="lezer"><video playsinline muted autoplay></video><div class="kader"></div><div class="lijn"></div><div class="tip">Streepjescode in beeld, telefoon even stil</div></div>
+    <p class="klein">Houd de streepjescode op de achterkant op zo'n 15 tot 20 cm afstand. Het hoeft niet precies in het vak.</p>
     <label for="isbnHand">Lukt het niet? Typ het ISBN-nummer</label>
     <div class="rij"><input id="isbnHand" type="text" inputmode="numeric" placeholder="978..."><button class="knop" style="flex:0 0 auto;width:auto" id="isbnKnop">Zoek</button></div>
     <div id="scanFout" class="fout"></div>`);
   $('isbnKnop').onclick = () => { const v = isbn13($('isbnHand').value); if (!v) { $('scanFout').textContent = 'Dat is geen geldig ISBN-nummer (10 of 13 cijfers).'; return; } verwerkIsbn(v); };
-  scanner = new Html5Qrcode('lezer', {
-    formatsToSupport: [Html5QrcodeSupportedFormats.EAN_13],
-    experimentalFeatures: { useBarCodeDetectorIfSupported: true }, verbose: false
-  });
-  let gevonden = false;
-  const bijTreffer = tekst => {
-    if (gevonden) return;
-    if (!/^97[89]\d{10}$/.test(tekst)) { $('scanFout').textContent = 'Dit is niet de ISBN-code. Zoek de streepjescode die met 978 of 979 begint.'; return; }
-    gevonden = true;
-    verwerkIsbn(tekst);
+  const mijn = scan = { stroom: null, timer: null, stop: false };
+  const video = document.querySelector('#lezer video');
+  try {
+    mijn.stroom = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    if (mijn.stop) { mijn.stroom.getTracks().forEach(t => t.stop()); return; }
+    video.srcObject = mijn.stroom;
+    await video.play();
+    const spoor = mijn.stroom.getVideoTracks()[0];
+    try { await spoor.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
+  } catch (e) {
+    $('lezer').style.display = 'none';
+    $('scanFout').textContent = 'De camera kon niet starten. Geef de app toestemming voor de camera (bij iPhone: Instellingen, Safari, Camera), of typ het ISBN-nummer hierboven.';
+    return;
+  }
+  let lezer;
+  try { lezer = await maakDetector(); } catch (e) { $('scanFout').textContent = 'De scanner kon niet laden. Typ het ISBN-nummer hierboven.'; return; }
+  const kijk = async () => {
+    if (mijn.stop) return;
+    try {
+      if (video.readyState >= 2) {
+        const codes = await lezer.detect(video);
+        const isbn = codes.map(c => c.rawValue).find(v => /^97[89]\d{10}$/.test(v));
+        if (isbn && !mijn.stop) { verwerkIsbn(isbn); return; }
+        if (codes.length && !isbn) $('scanFout').textContent = 'Dit is niet de ISBN-code. Zoek de streepjescode die met 978 of 979 begint.';
+      }
+    } catch (e) {}
+    mijn.timer = setTimeout(kijk, 120);
   };
-  // Scangebied rekenen vanuit het echte camerabeeld, zodat het getoonde vak klopt met wat er gelezen wordt.
-  // Breed en laag, passend bij een streepjescode.
-  const instellingen = {
-    fps: 15,
-    qrbox: (w, h) => ({ width: Math.floor(w * 0.92), height: Math.max(80, Math.floor(Math.min(h * 0.55, w * 0.5))) })
-  };
-  const scherp = { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] };
-  scanner.start({ facingMode: 'environment' }, Object.assign({ videoConstraints: scherp }, instellingen), bijTreffer, () => {})
-    .catch(() => scanner && scanner.start({ facingMode: 'environment' }, instellingen, bijTreffer, () => {}))
-    .catch(() => {
-      $('lezer').style.display = 'none';
-      $('scanFout').textContent = 'De camera kon niet starten. Geef de app toestemming voor de camera, of typ het ISBN-nummer hierboven.';
-    });
+  kijk();
 }
 
 async function verwerkIsbn(isbn) {

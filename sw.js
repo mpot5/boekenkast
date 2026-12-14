@@ -1,6 +1,6 @@
 // Bewaart de app op de telefoon, zodat hij ook zonder bereik opent.
-const VERSIE = 'boekenkast-v5';
-const BESTANDEN = ['./', 'index.html', 'html5-qrcode.min.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
+const VERSIE = 'boekenkast-v6';
+const BESTANDEN = ['./', 'index.html', 'barcode-ponyfill.js', 'zxing_reader.wasm', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSIE).then(c => c.addAll(BESTANDEN))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSIE).map(k => caches.delete(k)))));
