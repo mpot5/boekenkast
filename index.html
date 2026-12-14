@@ -68,11 +68,17 @@
   .sluit { position: absolute; right: 12px; top: 10px; border: 0; background: none; font-size: 28px; color: var(--grijs); cursor: pointer; padding: 4px 10px; }
   #lezer { width: 100%; border-radius: 14px; overflow: hidden; background: #000; min-height: 220px; }
   #lezer video { border-radius: 14px; }
-  .melding { border-radius: 14px; padding: 14px 16px; margin-bottom: 14px; font-weight: 600; }
-  .melding small { display: block; font-weight: 400; margin-top: 4px; }
-  .melding.ja { background: var(--rood-licht); color: var(--rood); }
-  .melding.nee { background: var(--groen-licht); color: var(--groen); }
-  .melding.mogelijk { background: var(--geel-licht); color: var(--geel); }
+  .melding { border-radius: 18px; padding: 20px 18px; margin: 34px 0 18px; display: flex; gap: 14px; align-items: center; color: #fff;
+    box-shadow: 0 6px 18px rgba(40,30,20,.18); animation: pop .28s ease-out; }
+  .melding .ico { flex: none; width: 54px; height: 54px; border-radius: 50%; background: rgba(255,255,255,.22);
+    display: flex; align-items: center; justify-content: center; font-size: 32px; font-weight: 700; line-height: 1; }
+  .melding .kopregel { font-size: 23px; font-weight: 800; line-height: 1.15; letter-spacing: -.2px; }
+  .melding small { display: block; font-size: 16px; font-weight: 500; margin-top: 6px; opacity: .95; line-height: 1.35; }
+  .melding.ja { background: #b23a26; }
+  .melding.nee { background: #2f7a55; }
+  .melding.mogelijk { background: #d99a17; color: #2b2010; }
+  .melding.mogelijk .ico { background: rgba(255,255,255,.35); }
+  @keyframes pop { from { transform: scale(.94); opacity: 0; } to { transform: none; opacity: 1; } }
   .kop { display: flex; gap: 14px; margin-bottom: 8px; }
   .kop .t { font-family: Georgia, serif; font-size: 21px; line-height: 1.2; font-weight: 600; }
   .vinkjes label { display: flex; align-items: center; gap: 10px; color: var(--inkt); font-weight: 400; font-size: 17px; margin: 8px 0; }
@@ -374,7 +380,6 @@ function openScanner() {
     if (gevonden) return;
     if (!/^97[89]\d{10}$/.test(tekst)) { $('scanFout').textContent = 'Dit is niet de ISBN-code. Zoek de streepjescode die met 978 of 979 begint.'; return; }
     gevonden = true;
-    if (navigator.vibrate) navigator.vibrate(60);
     verwerkIsbn(tekst);
   };
   // Scangebied rekenen vanuit het echte camerabeeld, zodat het getoonde vak klopt met wat er gelezen wordt.
@@ -406,19 +411,20 @@ async function verwerkIsbn(isbn) {
 
 function toonResultaat(info, r) {
   let html = '';
+  if (navigator.vibrate) navigator.vibrate(r.exact.length ? [120, 80, 120, 80, 120] : r.lijkt.length ? [120, 80, 120] : 60);
   if (r.exact.length) {
     const b = r.exact[0];
-    html += `<div class="melding ja">Dit boek is er al!<small>${esc(eigenaarTekst(b))}${(b.gelezen_door || []).length ? '. Gelezen door ' + esc(b.gelezen_door.join(', ')) : ''}.</small></div>`;
+    html += `<div class="melding ja"><div class="ico">!</div><div><div class="kopregel">Niet kopen: dit boek is er al</div><small>${esc(eigenaarTekst(b))}${(b.gelezen_door || []).length ? '. Gelezen door ' + esc(b.gelezen_door.join(', ')) : ''}.</small></div></div>`;
     html += `<div class="kop">${omslagHtml(b, true)}<div><div class="t">${esc(b.titel)}</div><div class="s">${esc(b.schrijver)}</div></div></div>`;
     html += `<button class="knop licht" data-open="${esc(b.id)}">Bekijk of wijzig</button>`;
     html += `<button class="knop licht" id="opnieuw">Volgend boek scannen</button>`;
     openVel(html); koppelResultaat(info); return;
   }
   if (r.lijkt.length) {
-    html += `<div class="melding mogelijk">Lijkt op een boek dat er al is<small>Misschien een andere uitgave of een nieuwe kaft. Check het even.</small></div>`;
+    html += `<div class="melding mogelijk"><div class="ico">?</div><div><div class="kopregel">Let op: lijkt op een boek dat er al is</div><small>Misschien een andere uitgave of een nieuwe kaft. Kijk hieronder even.</small></div></div>`;
     html += r.lijkt.map(boekKaart).join('');
   } else {
-    html += `<div class="melding nee">Nog niet in de familie<small>Niemand heeft dit boek of heeft het als gelezen gemarkeerd.</small></div>`;
+    html += `<div class="melding nee"><div class="ico">✓</div><div><div class="kopregel">Nog niet in de familie</div><small>Niemand heeft dit boek, en niemand heeft het als gelezen gemarkeerd.</small></div></div>`;
   }
   const gevonden = !!info.titel;
   html += `<div class="kop" style="margin-top:12px">${omslagHtml(info, true)}<div style="flex:1">
