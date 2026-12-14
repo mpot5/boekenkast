@@ -43,6 +43,17 @@
   .filters::-webkit-scrollbar { display: none; }
   .chip { flex: none; border: 1px solid var(--lijn); background: var(--kaart); border-radius: 999px; padding: 7px 13px; font-size: 15px; cursor: pointer; }
   .chip.aan { background: var(--inkt); color: #fff; border-color: var(--inkt); }
+  .meer { margin-top: 10px; background: var(--kaart); border: 1px solid var(--lijn); border-radius: 12px; padding: 0 14px; }
+  .meer summary { cursor: pointer; padding: 12px 0; font-weight: 600; font-size: 15px; color: var(--groen); list-style: none; }
+  .meer summary::-webkit-details-marker { display: none; }
+  .meer summary::after { content: " ▾"; }
+  .meer[open] summary::after { content: " ▴"; }
+  .meer-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+  .meer-grid label { margin-top: 4px; }
+  .meer-grid select { padding: 10px; font-size: 16px; }
+  #meerTeller { display: inline-block; background: var(--groen); color: #fff; border-radius: 999px; font-size: 12px; padding: 1px 8px; margin-left: 4px; }
+  #meerTeller:empty { display: none; }
+  .groepkop { font-family: Georgia, serif; font-weight: 600; font-size: 17px; margin: 16px 2px 8px; color: var(--grijs); }
   .teller { font-size: 14px; color: var(--grijs); margin: 12px 2px 8px; }
   .boek { display: flex; gap: 12px; padding: 12px; background: var(--kaart); border: 1px solid var(--lijn);
     border-radius: 14px; margin-bottom: 8px; cursor: pointer; align-items: flex-start; }
@@ -139,6 +150,17 @@
   </button>
   <input class="zoek" id="zoek" type="search" placeholder="Zoek op titel of schrijver" autocomplete="off">
   <div class="filters" id="filters"></div>
+  <details class="meer" id="meer">
+    <summary>Filteren en sorteren <span id="meerTeller"></span></summary>
+    <div class="meer-grid">
+      <div><label for="fSchrijver">Schrijver</label><select id="fSchrijver"></select></div>
+      <div><label for="fVan">Van wie</label><select id="fVan"></select></div>
+      <div><label for="fGelezen">Gelezen</label><select id="fGelezen"></select></div>
+      <div><label for="fSort">Sorteren op</label><select id="fSort">
+        <option value="titel">Titel (A-Z)</option><option value="schrijver">Schrijver (A-Z)</option><option value="nieuw">Laatst toegevoegd</option></select></div>
+    </div>
+    <button class="link" id="wisFilters">Filters wissen</button>
+  </details>
   <div class="teller" id="teller"></div>
   <div id="lijst"></div>
   <div style="margin-top:14px"><button class="link" id="handKnop">+ Boek toevoegen zonder streepjescode</button></div>
@@ -171,6 +193,7 @@ let staat = {
   boeken: opslag.get('boeken', []),
   wachtrij: opslag.get('wachtrij', []),
   filter: 'alles',
+  f: { schrijver: '', van: '', gelezen: '', sort: 'titel' },
   online: navigator.onLine
 };
 function bewaar() {
@@ -317,24 +340,66 @@ const FILTERS = [
   ['alles', 'Alles'], ['vanmij', 'Van mij'], ['bijmij', 'Ligt bij mij'],
   ['gelezen', 'Mijn gelezen boeken'], ['nietgelezen', 'Nog niet gelezen']
 ];
+// schrijvers groeperen op achternaam + voorletter, zodat "Joan Didion" en "Didion, Joan" samen vallen
+function schrijverSleutel(b) {
+  const a = normSchrijver(b.schrijver); if (!a) return '';
+  let eerste = String(b.schrijver).split(/;|&| en | and |\//)[0].trim();
+  const voor = eerste.includes(',') ? eerste.split(',')[1] : eerste.split(/\s+/)[0];
+  return a + ' ' + (String(voor || '').trim().charAt(0).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
+}
+function schrijverNaam(sleutel) {
+  // meest gebruikte schrijfwijze, als "Voornaam Achternaam"
+  const tel = {};
+  staat.boeken.forEach(b => { if (schrijverSleutel(b) === sleutel) { let n = String(b.schrijver).split(/;|&| en | and |\//)[0].trim(); if (n.includes(',')) { const [ach, voor] = n.split(','); n = (voor || '').trim() + ' ' + ach.trim(); } tel[n] = (tel[n] || 0) + 1; } });
+  return Object.keys(tel).sort((a, b) => tel[b] - tel[a])[0] || '';
+}
+function tekenFilterKeuzes() {
+  const f = staat.f;
+  const tel = {};
+  staat.boeken.forEach(b => { const k = schrijverSleutel(b); if (k) tel[k] = (tel[k] || 0) + 1; });
+  const sleutels = Object.keys(tel).sort((a, b) => a.localeCompare(b, 'nl'));
+  if (f.schrijver && !tel[f.schrijver]) f.schrijver = '';
+  $('fSchrijver').innerHTML = '<option value="">Alle schrijvers</option>' +
+    sleutels.map(k => `<option value="${esc(k)}"${k === f.schrijver ? ' selected' : ''}>${esc(schrijverNaam(k))} (${tel[k]})</option>`).join('');
+  const P = staat.personen;
+  $('fVan').innerHTML = '<option value="">Iedereen</option>' + P.map(p => `<option${p === f.van ? ' selected' : ''}>${esc(p)}</option>`).join('') +
+    `<option value="-"${f.van === '-' ? ' selected' : ''}>Niet in bezit</option>`;
+  $('fGelezen').innerHTML = '<option value="">Maakt niet uit</option>' +
+    P.map(p => `<option value="door:${esc(p)}"${f.gelezen === 'door:' + p ? ' selected' : ''}>Gelezen door ${esc(p)}</option>`).join('') +
+    P.map(p => `<option value="niet:${esc(p)}"${f.gelezen === 'niet:' + p ? ' selected' : ''}>Niet gelezen door ${esc(p)}</option>`).join('') +
+    `<option value="niemand"${f.gelezen === 'niemand' ? ' selected' : ''}>Door niemand gelezen</option>`;
+  $('fSort').value = f.sort;
+  const actief = ['schrijver', 'van', 'gelezen'].filter(k => f[k]).length;
+  $('meerTeller').textContent = actief ? actief : '';
+}
 function teken() {
   if (!staat.code || !staat.ik) return;
   $('wieKnop').textContent = staat.ik + ' ▾';
   $('filters').innerHTML = FILTERS.map(([k, n]) => `<button class="chip${staat.filter === k ? ' aan' : ''}" data-f="${k}">${n}</button>`).join('');
+  tekenFilterKeuzes();
   const q = normTitel($('zoek').value);
-  const ik = staat.ik;
+  const ik = staat.ik, f = staat.f;
   let lijst = staat.boeken.filter(b => {
+    const gel = b.gelezen_door || [];
     if (staat.filter === 'vanmij' && b.eigenaar !== ik) return false;
     if (staat.filter === 'bijmij' && (b.ligt_bij || b.eigenaar) !== ik) return false;
-    if (staat.filter === 'gelezen' && !(b.gelezen_door || []).includes(ik)) return false;
-    if (staat.filter === 'nietgelezen' && ((b.gelezen_door || []).includes(ik) || !b.eigenaar)) return false;
+    if (staat.filter === 'gelezen' && !gel.includes(ik)) return false;
+    if (staat.filter === 'nietgelezen' && (gel.includes(ik) || !b.eigenaar)) return false;
+    if (f.schrijver && schrijverSleutel(b) !== f.schrijver) return false;
+    if (f.van === '-' ? !!b.eigenaar : (f.van && b.eigenaar !== f.van)) return false;
+    if (f.gelezen === 'niemand' && gel.length) return false;
+    if (f.gelezen.startsWith('door:') && !gel.includes(f.gelezen.slice(5))) return false;
+    if (f.gelezen.startsWith('niet:') && gel.includes(f.gelezen.slice(5))) return false;
     if (q) {
-      const hooi = normTitel(b.titel) + ' ' + String(b.schrijver || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + ' ' + (b.isbn || '');
+      const hooi = normTitel(b.titel) + ' ' + String(b.schrijver || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') + ' ' + (b.isbn || '');
       return q.split(' ').every(w => hooi.includes(w));
     }
     return true;
   });
-  lijst.sort((a, b) => String(a.titel).localeCompare(String(b.titel), 'nl'));
+  const opTitel = (a, b) => String(a.titel).localeCompare(String(b.titel), 'nl');
+  if (f.sort === 'schrijver') lijst.sort((a, b) => { const x = schrijverSleutel(a), y = schrijverSleutel(b); return (!x - !y) || x.localeCompare(y, 'nl') || opTitel(a, b); });
+  else if (f.sort === 'nieuw') { const volg = new Map(staat.boeken.map((b, i) => [b.id, i])); lijst.sort((a, b) => volg.get(b.id) - volg.get(a.id)); }
+  else lijst.sort(opTitel);
   $('teller').textContent = lijst.length === 1 ? '1 boek' : lijst.length + ' boeken';
   if (!staat.boeken.length) {
     $('lijst').innerHTML = '<div class="leeg">Nog geen boeken. Scan je eerste boek of voeg hem met de hand toe.</div>';
@@ -343,7 +408,11 @@ function teken() {
       ? `<div class="leeg">Niets gevonden voor "${esc($('zoek').value)}".<br><br><button class="knop licht" id="zoekToevoegen">Dit boek toevoegen</button></div>`
       : '<div class="leeg">Geen boeken in deze lijst.</div>';
   } else {
-    $('lijst').innerHTML = lijst.map(boekKaart).join('');
+    if (f.sort === 'schrijver') {
+      let vorige = null, html = '';
+      lijst.forEach(b => { const k = schrijverSleutel(b); if (k !== vorige) { html += `<div class="groepkop">${esc(schrijverNaam(k) || 'Schrijver onbekend')}</div>`; vorige = k; } html += boekKaart(b); });
+      $('lijst').innerHTML = html;
+    } else $('lijst').innerHTML = lijst.map(boekKaart).join('');
   }
   tekenStatus();
 }
@@ -697,6 +766,8 @@ $('wieKnop').onclick = () => {
   };
 };
 $('zoek').oninput = teken;
+[['fSchrijver', 'schrijver'], ['fVan', 'van'], ['fGelezen', 'gelezen'], ['fSort', 'sort']].forEach(([id, k]) => { $(id).onchange = () => { staat.f[k] = $(id).value; teken(); }; });
+$('wisFilters').onclick = () => { staat.f = { schrijver: '', van: '', gelezen: '', sort: 'titel' }; staat.filter = 'alles'; $('zoek').value = ''; teken(); };
 $('filters').onclick = e => { const f = e.target.dataset.f; if (f) { staat.filter = f; teken(); } };
 document.addEventListener('click', e => {
   const kaart = e.target.closest('.boek'), open = e.target.closest('[data-open]');
