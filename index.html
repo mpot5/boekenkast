@@ -360,7 +360,7 @@ async function stopScanner() {
 function openScanner() {
   openVel(`<h2>Scan de streepjescode</h2>
     <div id="lezer"></div>
-    <p class="klein">Houd de streepjescode op de achterkant van het boek in beeld, op zo'n 15 cm afstand.</p>
+    <p class="klein">Houd de streepjescode op de achterkant midden in het vak, op zo'n 15 tot 20 cm afstand. Houd de telefoon even stil, dan stelt de camera scherp.</p>
     <label for="isbnHand">Lukt het niet? Typ het ISBN-nummer</label>
     <div class="rij"><input id="isbnHand" type="text" inputmode="numeric" placeholder="978..."><button class="knop" style="flex:0 0 auto;width:auto" id="isbnKnop">Zoek</button></div>
     <div id="scanFout" class="fout"></div>`);
@@ -369,18 +369,27 @@ function openScanner() {
     formatsToSupport: [Html5QrcodeSupportedFormats.EAN_13],
     experimentalFeatures: { useBarCodeDetectorIfSupported: true }, verbose: false
   });
-  const breed = Math.min(window.innerWidth - 32, 528);
-  scanner.start({ facingMode: 'environment' },
-    { fps: 12, qrbox: { width: Math.round(breed * 0.85), height: Math.round(breed * 0.4) }, aspectRatio: 1.333 },
-    tekst => {
-      if (!/^97[89]\d{10}$/.test(tekst)) { $('scanFout').textContent = 'Dit is niet de ISBN-code. Zoek de streepjescode die met 978 of 979 begint.'; return; }
-      if (navigator.vibrate) navigator.vibrate(60);
-      verwerkIsbn(tekst);
-    }, () => {}
-  ).catch(() => {
-    $('lezer').style.display = 'none';
-    $('scanFout').textContent = 'De camera kon niet starten. Geef de app toestemming voor de camera, of typ het ISBN-nummer hierboven.';
-  });
+  let gevonden = false;
+  const bijTreffer = tekst => {
+    if (gevonden) return;
+    if (!/^97[89]\d{10}$/.test(tekst)) { $('scanFout').textContent = 'Dit is niet de ISBN-code. Zoek de streepjescode die met 978 of 979 begint.'; return; }
+    gevonden = true;
+    if (navigator.vibrate) navigator.vibrate(60);
+    verwerkIsbn(tekst);
+  };
+  // Scangebied rekenen vanuit het echte camerabeeld, zodat het getoonde vak klopt met wat er gelezen wordt.
+  // Breed en laag, passend bij een streepjescode.
+  const instellingen = {
+    fps: 15,
+    qrbox: (w, h) => ({ width: Math.floor(w * 0.92), height: Math.max(80, Math.floor(Math.min(h * 0.55, w * 0.5))) })
+  };
+  const scherp = { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] };
+  scanner.start({ facingMode: 'environment' }, Object.assign({ videoConstraints: scherp }, instellingen), bijTreffer, () => {})
+    .catch(() => scanner && scanner.start({ facingMode: 'environment' }, instellingen, bijTreffer, () => {}))
+    .catch(() => {
+      $('lezer').style.display = 'none';
+      $('scanFout').textContent = 'De camera kon niet starten. Geef de app toestemming voor de camera, of typ het ISBN-nummer hierboven.';
+    });
 }
 
 async function verwerkIsbn(isbn) {
